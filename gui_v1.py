@@ -95,6 +95,9 @@ if __name__ == "__main__":
     from configs.config import Config
 
     i18n = I18nAuto()
+    HOSTAPI_PLACEHOLDER = "Selectionnez le type d'hote audio"
+    DEVICE_PLACEHOLDER = "Selectionnez d'abord le type d'hote audio"
+    LOCAL_PRESETS_DIR = os.path.join("configs", "presets_local")
 
     # device = rvc_for_realtime.config.device
     # device = torch.device(
@@ -126,7 +129,7 @@ if __name__ == "__main__":
             self.O_noise_reduce: bool = False
             self.use_pv: bool = False
             self.rms_mix_rate: float = 0.0
-            self.index_rate: float = 0.0
+            self.index_rate: float = 0.66
             self.n_cpu: int = min(n_cpu, 4)
             self.f0method: str = "fcpe"
             self.sg_hostapi: str = ""
@@ -149,85 +152,241 @@ if __name__ == "__main__":
             self.update_devices()
             self.launcher()
 
+        def hostapi_combo_values(self):
+            return [HOSTAPI_PLACEHOLDER] + self.hostapis
+
+        def list_local_presets(self):
+            os.makedirs(LOCAL_PRESETS_DIR, exist_ok=True)
+            return sorted(
+                [
+                    os.path.splitext(name)[0]
+                    for name in os.listdir(LOCAL_PRESETS_DIR)
+                    if name.lower().endswith(".json")
+                ],
+                key=str.lower,
+            )
+
+        def build_preset_path(self, preset_name):
+            safe_name = re.sub(r'[<>:"/\\\\|?*]+', "_", preset_name).strip()
+            return os.path.join(LOCAL_PRESETS_DIR, f"{safe_name}.json")
+
+        def default_settings(self):
+            data = {
+                "pth_path": "",
+                "index_path": "",
+                "sg_hostapi": HOSTAPI_PLACEHOLDER,
+                "sg_wasapi_exclusive": False,
+                "sg_input_device": DEVICE_PLACEHOLDER,
+                "sg_output_device": DEVICE_PLACEHOLDER,
+                "sr_type": "sr_model",
+                "threhold": -60,
+                "pitch": 0,
+                "formant": 0.0,
+                "index_rate": 0.66,
+                "rms_mix_rate": 0,
+                "block_time": 0.25,
+                "crossfade_length": 0.05,
+                "extra_time": 2.5,
+                "n_cpu": 4,
+                "f0method": "rmvpe",
+                "use_jit": False,
+                "use_pv": False,
+                "I_noise_reduce": False,
+                "O_noise_reduce": False,
+            }
+            return self.decorate_settings(data)
+
+        def decorate_settings(self, data):
+            data["sr_model"] = data["sr_type"] == "sr_model"
+            data["sr_device"] = data["sr_type"] == "sr_device"
+            data["pm"] = data["f0method"] == "pm"
+            data["harvest"] = data["f0method"] == "harvest"
+            data["crepe"] = data["f0method"] == "crepe"
+            data["rmvpe"] = data["f0method"] == "rmvpe"
+            data["fcpe"] = data["f0method"] == "fcpe"
+            return data
+
+        def normalize_settings(self, data):
+            settings = self.default_settings()
+            settings.update(data)
+            settings["index_rate"] = float(settings.get("index_rate", 0.66) or 0.66)
+            settings["rms_mix_rate"] = float(settings.get("rms_mix_rate", 0) or 0)
+            settings["pitch"] = float(settings.get("pitch", 0) or 0)
+            settings["formant"] = float(settings.get("formant", 0.0) or 0.0)
+            settings["threhold"] = float(settings.get("threhold", -60) or -60)
+            settings["block_time"] = float(settings.get("block_time", 0.25) or 0.25)
+            settings["crossfade_length"] = float(settings.get("crossfade_length", 0.05) or 0.05)
+            settings["extra_time"] = float(settings.get("extra_time", 2.5) or 2.5)
+            settings["n_cpu"] = float(settings.get("n_cpu", 4) or 4)
+            settings["sg_wasapi_exclusive"] = bool(settings.get("sg_wasapi_exclusive", False))
+            settings["use_pv"] = bool(settings.get("use_pv", False))
+            settings["I_noise_reduce"] = bool(settings.get("I_noise_reduce", False))
+            settings["O_noise_reduce"] = bool(settings.get("O_noise_reduce", False))
+            if settings["sg_hostapi"] in self.hostapis:
+                self.update_devices(hostapi_name=settings["sg_hostapi"])
+                if settings["sg_input_device"] not in self.input_devices:
+                    settings["sg_input_device"] = self.input_devices[0] if self.input_devices else DEVICE_PLACEHOLDER
+                if settings["sg_output_device"] not in self.output_devices:
+                    settings["sg_output_device"] = self.output_devices[0] if self.output_devices else DEVICE_PLACEHOLDER
+            else:
+                self.update_devices()
+                settings["sg_hostapi"] = HOSTAPI_PLACEHOLDER
+                settings["sg_input_device"] = DEVICE_PLACEHOLDER
+                settings["sg_output_device"] = DEVICE_PLACEHOLDER
+            return self.decorate_settings(settings)
+
+        def collect_settings(self, values):
+            return {
+                "pth_path": values["pth_path"],
+                "index_path": values["index_path"],
+                "sg_hostapi": values["sg_hostapi"],
+                "sg_wasapi_exclusive": values["sg_wasapi_exclusive"],
+                "sg_input_device": values["sg_input_device"],
+                "sg_output_device": values["sg_output_device"],
+                "sr_type": ["sr_model", "sr_device"][
+                    [values["sr_model"], values["sr_device"]].index(True)
+                ],
+                "threhold": values["threhold"],
+                "pitch": values["pitch"],
+                "formant": values["formant"],
+                "rms_mix_rate": values["rms_mix_rate"],
+                "index_rate": values["index_rate"],
+                "block_time": values["block_time"],
+                "crossfade_length": values["crossfade_length"],
+                "extra_time": values["extra_time"],
+                "n_cpu": values["n_cpu"],
+                "use_jit": False,
+                "use_pv": values["use_pv"],
+                "I_noise_reduce": values["I_noise_reduce"],
+                "O_noise_reduce": values["O_noise_reduce"],
+                "f0method": ["pm", "harvest", "crepe", "rmvpe", "fcpe"][
+                    [
+                        values["pm"],
+                        values["harvest"],
+                        values["crepe"],
+                        values["rmvpe"],
+                        values["fcpe"],
+                    ].index(True)
+                ],
+            }
+
+        def apply_settings_to_window(self, data):
+            self.window["pth_path"].Update(value=data["pth_path"])
+            self.window["index_path"].Update(value=data["index_path"])
+            self.window["sg_hostapi"].Update(values=self.hostapi_combo_values())
+            self.window["sg_hostapi"].Update(value=data["sg_hostapi"])
+            self.window["sg_wasapi_exclusive"].Update(value=data["sg_wasapi_exclusive"])
+            self.window["sg_input_device"].Update(values=self.input_devices or [DEVICE_PLACEHOLDER])
+            self.window["sg_input_device"].Update(value=data["sg_input_device"])
+            self.window["sg_output_device"].Update(values=self.output_devices or [DEVICE_PLACEHOLDER])
+            self.window["sg_output_device"].Update(value=data["sg_output_device"])
+            self.window["sr_model"].Update(value=data["sr_model"])
+            self.window["sr_device"].Update(value=data["sr_device"])
+            self.window["threhold"].Update(value=data["threhold"])
+            self.window["pitch"].Update(value=data["pitch"])
+            self.window["formant"].Update(value=data["formant"])
+            self.window["index_rate"].Update(value=data["index_rate"])
+            self.window["rms_mix_rate"].Update(value=data["rms_mix_rate"])
+            self.window["pm"].Update(value=data["pm"])
+            self.window["harvest"].Update(value=data["harvest"])
+            self.window["crepe"].Update(value=data["crepe"])
+            self.window["rmvpe"].Update(value=data["rmvpe"])
+            self.window["fcpe"].Update(value=data["fcpe"])
+            self.window["block_time"].Update(value=data["block_time"])
+            self.window["n_cpu"].Update(value=data["n_cpu"])
+            self.window["crossfade_length"].Update(value=data["crossfade_length"])
+            self.window["extra_time"].Update(value=data["extra_time"])
+            self.window["I_noise_reduce"].Update(value=data["I_noise_reduce"])
+            self.window["O_noise_reduce"].Update(value=data["O_noise_reduce"])
+            self.window["use_pv"].Update(value=data["use_pv"])
+            self.refresh_action_buttons()
+
+        def current_window_values(self):
+            return {
+                "pth_path": self.window["pth_path"].get(),
+                "index_path": self.window["index_path"].get(),
+                "sg_hostapi": self.window["sg_hostapi"].get(),
+                "sg_input_device": self.window["sg_input_device"].get(),
+                "sg_output_device": self.window["sg_output_device"].get(),
+            }
+
+        def can_start_conversion(self, values=None):
+            if values is None:
+                values = self.current_window_values()
+            if len((values.get("pth_path") or "").strip()) == 0:
+                return False
+            if len((values.get("index_path") or "").strip()) == 0:
+                return False
+            if values.get("sg_hostapi") not in self.hostapis:
+                return False
+            if values.get("sg_input_device") not in (self.input_devices or []):
+                return False
+            if values.get("sg_output_device") not in (self.output_devices or []):
+                return False
+            return True
+
+        def refresh_action_buttons(self, values=None):
+            if not hasattr(self, "window"):
+                return
+            running = flag_vc and self.stream is not None
+            can_start = self.can_start_conversion(values)
+            self.window["start_vc"].Update(disabled=running or not can_start)
+            self.window["stop_vc"].Update(disabled=not running)
+
+        def save_local_preset(self, values):
+            os.makedirs(LOCAL_PRESETS_DIR, exist_ok=True)
+            preset_name = values["local_preset_name"].strip()
+            if not preset_name:
+                sg.popup("Donne un nom de preset local")
+                return
+            preset_path = self.build_preset_path(preset_name)
+            settings = self.collect_settings(values)
+            with open(preset_path, "w", encoding="utf-8") as f:
+                json.dump(settings, f, ensure_ascii=False, indent=2)
+            presets = self.list_local_presets()
+            self.window["local_preset_name"].Update(value=preset_name)
+            self.window["local_preset_list"].Update(values=presets, value=preset_name)
+            sg.popup(f"Configuration sauvegardee :\n{preset_path}")
+
+        def load_local_preset(self, values):
+            os.makedirs(LOCAL_PRESETS_DIR, exist_ok=True)
+            preset_name = values["local_preset_list"] or values["local_preset_name"].strip()
+            if not preset_name:
+                sg.popup("Selectionne un preset local")
+                return
+            preset_path = self.build_preset_path(preset_name)
+            if not os.path.exists(preset_path):
+                sg.popup(f"Preset introuvable :\n{preset_path}")
+                return
+            with open(preset_path, "r", encoding="utf-8") as f:
+                data = self.normalize_settings(json.load(f))
+            self.apply_settings_to_window(data)
+            self.window["local_preset_name"].Update(value=preset_name)
+            self.window["local_preset_list"].Update(
+                values=self.list_local_presets(),
+                value=preset_name,
+            )
+            sg.popup(f"Configuration chargee :\n{preset_path}")
+
         def load(self):
             try:
                 if not os.path.exists("configs/inuse/config.json"):
                     shutil.copy("configs/config.json", "configs/inuse/config.json")
                 with open("configs/inuse/config.json", "r") as j:
-                    data = json.load(j)
-                    data["sr_model"] = data["sr_type"] == "sr_model"
-                    data["sr_device"] = data["sr_type"] == "sr_device"
-                    data["pm"] = data["f0method"] == "pm"
-                    data["harvest"] = data["f0method"] == "harvest"
-                    data["crepe"] = data["f0method"] == "crepe"
-                    data["rmvpe"] = data["f0method"] == "rmvpe"
-                    data["fcpe"] = data["f0method"] == "fcpe"
-                    if data["sg_hostapi"] in self.hostapis:
-                        self.update_devices(hostapi_name=data["sg_hostapi"])
-                        if (
-                            data["sg_input_device"] not in self.input_devices
-                            or data["sg_output_device"] not in self.output_devices
-                        ):
-                            self.update_devices()
-                            data["sg_hostapi"] = self.hostapis[0]
-                            data["sg_input_device"] = self.input_devices[
-                                self.input_devices_indices.index(sd.default.device[0])
-                            ]
-                            data["sg_output_device"] = self.output_devices[
-                                self.output_devices_indices.index(sd.default.device[1])
-                            ]
-                    else:
-                        data["sg_hostapi"] = self.hostapis[0]
-                        data["sg_input_device"] = self.input_devices[
-                            self.input_devices_indices.index(sd.default.device[0])
-                        ]
-                        data["sg_output_device"] = self.output_devices[
-                            self.output_devices_indices.index(sd.default.device[1])
-                        ]
+                    data = self.normalize_settings(json.load(j))
             except:
-                with open("configs/inuse/config.json", "w") as j:
-                    data = {
-                        "pth_path": "",
-                        "index_path": "",
-                        "sg_hostapi": self.hostapis[0],
-                        "sg_wasapi_exclusive": False,
-                        "sg_input_device": self.input_devices[
-                            self.input_devices_indices.index(sd.default.device[0])
-                        ],
-                        "sg_output_device": self.output_devices[
-                            self.output_devices_indices.index(sd.default.device[1])
-                        ],
-                        "sr_type": "sr_model",
-                        "threhold": -60,
-                        "pitch": 0,
-                        "formant": 0.0,
-                        "index_rate": 0,
-                        "rms_mix_rate": 0,
-                        "block_time": 0.25,
-                        "crossfade_length": 0.05,
-                        "extra_time": 2.5,
-                        "n_cpu": 4,
-                        "f0method": "rmvpe",
-                        "use_jit": False,
-                        "use_pv": False,
-                    }
-                    data["sr_model"] = data["sr_type"] == "sr_model"
-                    data["sr_device"] = data["sr_type"] == "sr_device"
-                    data["pm"] = data["f0method"] == "pm"
-                    data["harvest"] = data["f0method"] == "harvest"
-                    data["crepe"] = data["f0method"] == "crepe"
-                    data["rmvpe"] = data["f0method"] == "rmvpe"
-                    data["fcpe"] = data["f0method"] == "fcpe"
+                data = self.default_settings()
             return data
 
         def launcher(self):
             data = self.load()
+            local_presets = self.list_local_presets()
             self.config.use_jit = False  # data.get("use_jit", self.config.use_jit)
             sg.theme("LightBlue3")
             layout = [
                 [
                     sg.Frame(
-                        title=i18n("加载模型"),
+                        title="Chargement du modele",
                         layout=[
                             [
                                 sg.Input(
@@ -235,7 +394,7 @@ if __name__ == "__main__":
                                     key="pth_path",
                                 ),
                                 sg.FileBrowse(
-                                    i18n("选择.pth文件"),
+                                    "Choisir le .pth",
                                     initial_folder=os.path.join(
                                         os.getcwd(), "assets/weights"
                                     ),
@@ -248,7 +407,7 @@ if __name__ == "__main__":
                                     key="index_path",
                                 ),
                                 sg.FileBrowse(
-                                    i18n("选择.index文件"),
+                                    "Choisir le .index",
                                     initial_folder=os.path.join(os.getcwd(), "logs"),
                                     file_types=((". index"),),
                                 ),
@@ -260,69 +419,69 @@ if __name__ == "__main__":
                     sg.Frame(
                         layout=[
                             [
-                                sg.Text(i18n("设备类型")),
+                                sg.Text("Type d'hote audio"),
                                 sg.Combo(
-                                    self.hostapis,
+                                    self.hostapi_combo_values(),
                                     key="sg_hostapi",
                                     default_value=data.get("sg_hostapi", ""),
                                     enable_events=True,
-                                    size=(20, 1),
+                                    size=(40, 1),
                                 ),
                                 sg.Checkbox(
-                                    i18n("独占 WASAPI 设备"),
+                                    "WASAPI exclusif",
                                     key="sg_wasapi_exclusive",
                                     default=data.get("sg_wasapi_exclusive", False),
                                     enable_events=True,
                                 ),
                             ],
                             [
-                                sg.Text(i18n("输入设备")),
+                                sg.Text("Peripherique d'entree"),
                                 sg.Combo(
-                                    self.input_devices,
+                                    self.input_devices or [DEVICE_PLACEHOLDER],
                                     key="sg_input_device",
                                     default_value=data.get("sg_input_device", ""),
                                     enable_events=True,
-                                    size=(45, 1),
+                                    size=(66, 1),
                                 ),
                             ],
                             [
-                                sg.Text(i18n("输出设备")),
+                                sg.Text("Peripherique de sortie"),
                                 sg.Combo(
-                                    self.output_devices,
+                                    self.output_devices or [DEVICE_PLACEHOLDER],
                                     key="sg_output_device",
                                     default_value=data.get("sg_output_device", ""),
                                     enable_events=True,
-                                    size=(45, 1),
+                                    size=(66, 1),
                                 ),
                             ],
                             [
-                                sg.Button(i18n("重载设备列表"), key="reload_devices"),
+                                sg.Button("Recharger les peripheriques", key="reload_devices"),
                                 sg.Radio(
-                                    i18n("使用模型采样率"),
+                                    "Frequence du modele",
                                     "sr_type",
                                     key="sr_model",
                                     default=data.get("sr_model", True),
                                     enable_events=True,
                                 ),
                                 sg.Radio(
-                                    i18n("使用设备采样率"),
+                                    "Frequence du peripherique",
                                     "sr_type",
                                     key="sr_device",
                                     default=data.get("sr_device", False),
                                     enable_events=True,
                                 ),
-                                sg.Text(i18n("采样率:")),
+                                sg.Text("Frequence :"),
                                 sg.Text("", key="sr_stream"),
                             ],
                         ],
-                        title=i18n("音频设备"),
+                        title="Peripheriques audio",
                     )
                 ],
                 [
                     sg.Frame(
                         layout=[
                             [
-                                sg.Text(i18n("响应阈值")),
+                                sg.Text("Seuil de reponse"),
                                 sg.Slider(
                                     range=(-60, 0),
                                     key="threhold",
@@ -333,7 +492,7 @@ if __name__ == "__main__":
                                 ),
                             ],
                             [
-                                sg.Text(i18n("音调设置")),
+                                sg.Text("Reglage de hauteur"),
                                 sg.Slider(
                                     range=(-16, 16),
                                     key="pitch",
@@ -344,7 +503,7 @@ if __name__ == "__main__":
                                 ),
                             ],
                             [
-                                sg.Text(i18n("性别因子/声线粗细")),
+                                sg.Text("Facteur de timbre / formant"),
                                 sg.Slider(
                                     range=(-2, 2),
                                     key="formant",
@@ -355,18 +514,18 @@ if __name__ == "__main__":
                                 ),
                             ],
                             [
-                                sg.Text(i18n("Index Rate")),
+                                sg.Text("Poids de l'index"),
                                 sg.Slider(
                                     range=(0.0, 1.0),
                                     key="index_rate",
                                     resolution=0.01,
                                     orientation="h",
-                                    default_value=data.get("index_rate", 0),
+                                    default_value=data.get("index_rate", 0.66),
                                     enable_events=True,
                                 ),
                             ],
                             [
-                                sg.Text(i18n("响度因子")),
+                                sg.Text("Mix RMS"),
                                 sg.Slider(
                                     range=(0.0, 1.0),
                                     key="rms_mix_rate",
@@ -377,7 +536,7 @@ if __name__ == "__main__":
                                 ),
                             ],
                             [
-                                sg.Text(i18n("音高算法")),
+                                sg.Text("Algorithme F0"),
                                 sg.Radio(
                                     "pm",
                                     "f0method",
@@ -415,12 +574,12 @@ if __name__ == "__main__":
                                 ),
                             ],
                         ],
-                        title=i18n("常规设置"),
+                        title="Reglages generaux",
                     ),
                     sg.Frame(
                         layout=[
                             [
-                                sg.Text(i18n("采样长度")),
+                                sg.Text("Taille de bloc"),
                                 sg.Slider(
                                     range=(0.02, 1.5),
                                     key="block_time",
@@ -442,7 +601,7 @@ if __name__ == "__main__":
                             #     ),
                             # ],
                             [
-                                sg.Text(i18n("harvest进程数")),
+                                sg.Text("Nombre de processus harvest"),
                                 sg.Slider(
                                     range=(1, n_cpu),
                                     key="n_cpu",
@@ -455,7 +614,7 @@ if __name__ == "__main__":
                                 ),
                             ],
                             [
-                                sg.Text(i18n("淡入淡出长度")),
+                                sg.Text("Longueur du fondu"),
                                 sg.Slider(
                                     range=(0.01, 0.15),
                                     key="crossfade_length",
@@ -466,7 +625,7 @@ if __name__ == "__main__":
                                 ),
                             ],
                             [
-                                sg.Text(i18n("额外推理时长")),
+                                sg.Text("Marge de traitement"),
                                 sg.Slider(
                                     range=(0.05, 5.00),
                                     key="extra_time",
@@ -478,17 +637,17 @@ if __name__ == "__main__":
                             ],
                             [
                                 sg.Checkbox(
-                                    i18n("输入降噪"),
+                                    "Reduction de bruit entree",
                                     key="I_noise_reduce",
                                     enable_events=True,
                                 ),
                                 sg.Checkbox(
-                                    i18n("输出降噪"),
+                                    "Reduction de bruit sortie",
                                     key="O_noise_reduce",
                                     enable_events=True,
                                 ),
                                 sg.Checkbox(
-                                    i18n("启用相位声码器"),
+                                    "Activer le vocodeur de phase",
                                     key="use_pv",
                                     default=data.get("use_pv", False),
                                     enable_events=True,
@@ -502,33 +661,65 @@ if __name__ == "__main__":
                             ],
                             # [sg.Text("注：首次使用JIT加速时，会出现卡顿，\n      并伴随一些噪音，但这是正常现象！")],
                         ],
-                        title=i18n("性能设置"),
+                        title="Reglages de performance",
                     ),
                 ],
                 [
-                    sg.Button(i18n("开始音频转换"), key="start_vc"),
-                    sg.Button(i18n("停止音频转换"), key="stop_vc"),
+                    sg.Frame(
+                        title="Presets locaux",
+                        layout=[
+                            [
+                                sg.Text("Nom du preset"),
+                                sg.Input(
+                                    default_text=local_presets[0] if local_presets else "",
+                                    key="local_preset_name",
+                                    size=(28, 1),
+                                ),
+                                sg.Text("Presets existants"),
+                                sg.Combo(
+                                    local_presets,
+                                    key="local_preset_list",
+                                    default_value=local_presets[0] if local_presets else "",
+                                    enable_events=True,
+                                    size=(28, 1),
+                                ),
+                                sg.Button("Sauvegarder la config", key="save_local_preset"),
+                                sg.Button("Charger la config", key="load_local_preset"),
+                            ],
+                        ],
+                    )
+                ],
+                [
+                    sg.Button("Demarrer la conversion", key="start_vc"),
+                    sg.Button("Arreter la conversion", key="stop_vc"),
                     sg.Radio(
-                        i18n("输入监听"),
+                        "Ecoute directe",
                         "function",
                         key="im",
                         default=False,
                         enable_events=True,
                     ),
                     sg.Radio(
-                        i18n("输出变声"),
+                        "Sortie convertie",
                         "function",
                         key="vc",
                         default=True,
                         enable_events=True,
                     ),
-                    sg.Text(i18n("算法延迟(ms):")),
+                    sg.Text("Latence algo (ms) :"),
                     sg.Text("0", key="delay_time"),
-                    sg.Text(i18n("推理时间(ms):")),
+                    sg.Text("Temps d'inference (ms) :"),
                     sg.Text("0", key="infer_time"),
                 ],
             ]
-            self.window = sg.Window("RVC - GUI", layout=layout, finalize=True)
+            self.window = sg.Window(
+                "RVC - GUI",
+                layout=layout,
+                finalize=True,
+                resizable=True,
+                size=(1700, 760),
+            )
+            self.refresh_action_buttons()
             self.event_handler()
 
         def event_handler(self):
@@ -542,24 +733,39 @@ if __name__ == "__main__":
                     self.gui_config.sg_hostapi = values["sg_hostapi"]
                     self.update_devices(hostapi_name=values["sg_hostapi"])
                     if self.gui_config.sg_hostapi not in self.hostapis:
-                        self.gui_config.sg_hostapi = self.hostapis[0]
-                    self.window["sg_hostapi"].Update(values=self.hostapis)
+                        self.gui_config.sg_hostapi = HOSTAPI_PLACEHOLDER
+                    self.window["sg_hostapi"].Update(values=self.hostapi_combo_values())
                     self.window["sg_hostapi"].Update(value=self.gui_config.sg_hostapi)
-                    if (
-                        self.gui_config.sg_input_device not in self.input_devices
-                        and len(self.input_devices) > 0
-                    ):
+                    if len(self.input_devices) == 0:
+                        self.gui_config.sg_input_device = DEVICE_PLACEHOLDER
+                    elif self.gui_config.sg_input_device not in self.input_devices:
                         self.gui_config.sg_input_device = self.input_devices[0]
-                    self.window["sg_input_device"].Update(values=self.input_devices)
+                    self.window["sg_input_device"].Update(
+                        values=self.input_devices or [DEVICE_PLACEHOLDER]
+                    )
                     self.window["sg_input_device"].Update(
                         value=self.gui_config.sg_input_device
                     )
-                    if self.gui_config.sg_output_device not in self.output_devices:
+                    if len(self.output_devices) == 0:
+                        self.gui_config.sg_output_device = DEVICE_PLACEHOLDER
+                    elif self.gui_config.sg_output_device not in self.output_devices:
                         self.gui_config.sg_output_device = self.output_devices[0]
-                    self.window["sg_output_device"].Update(values=self.output_devices)
+                    self.window["sg_output_device"].Update(
+                        values=self.output_devices or [DEVICE_PLACEHOLDER]
+                    )
                     self.window["sg_output_device"].Update(
                         value=self.gui_config.sg_output_device
                     )
+                    self.refresh_action_buttons()
+                if event == "local_preset_list" and values["local_preset_list"]:
+                    self.window["local_preset_name"].Update(value=values["local_preset_list"])
+                    self.refresh_action_buttons(values)
+                if event == "save_local_preset":
+                    self.save_local_preset(values)
+                    self.refresh_action_buttons(values)
+                if event == "load_local_preset":
+                    self.load_local_preset(values)
+                    self.refresh_action_buttons()
                 if event == "start_vc" and not flag_vc:
                     if self.set_values(values) == True:
                         printt("cuda_is_available: %s", torch.cuda.is_available())
@@ -614,6 +820,7 @@ if __name__ == "__main__":
                         self.window["delay_time"].update(
                             int(np.round(self.delay_time * 1000))
                         )
+                        self.refresh_action_buttons(values)
                 # Parameter hot update
                 if event == "threhold":
                     self.gui_config.threhold = values["threhold"]
@@ -651,20 +858,30 @@ if __name__ == "__main__":
                 elif event == "stop_vc" or event != "start_vc":
                     # Other parameters do not support hot update
                     self.stop_stream()
+                    self.refresh_action_buttons(values)
 
         def set_values(self, values):
             if len(values["pth_path"].strip()) == 0:
-                sg.popup(i18n("请选择pth文件"))
+                sg.popup("Choisis un fichier .pth")
                 return False
             if len(values["index_path"].strip()) == 0:
-                sg.popup(i18n("请选择index文件"))
+                sg.popup("Choisis un fichier .index")
                 return False
             pattern = re.compile("[^\x00-\x7F]+")
             if pattern.findall(values["pth_path"]):
-                sg.popup(i18n("pth文件路径不可包含中文"))
+                sg.popup("Le chemin du .pth ne doit pas contenir de caracteres non ASCII")
                 return False
             if pattern.findall(values["index_path"]):
-                sg.popup(i18n("index文件路径不可包含中文"))
+                sg.popup("Le chemin du .index ne doit pas contenir de caracteres non ASCII")
+                return False
+            if values["sg_hostapi"] not in self.hostapis:
+                sg.popup("Selectionne d'abord le type d'hote audio")
+                return False
+            if (
+                values["sg_input_device"] not in self.input_devices
+                or values["sg_output_device"] not in self.output_devices
+            ):
+                sg.popup("Selectionne des peripheriques audio valides")
                 return False
             self.set_devices(values["sg_input_device"], values["sg_output_device"])
             self.config.use_jit = False  # values["use_jit"]
@@ -718,10 +935,24 @@ if __name__ == "__main__":
                 self.config,
                 self.rvc if hasattr(self, "rvc") else None,
             )
-            self.gui_config.samplerate = (
+            if not getattr(self.rvc, "init_ok", False) or not hasattr(self.rvc, "tgt_sr"):
+                error_text = getattr(self.rvc, "init_error", "").strip()
+                if not error_text:
+                    error_text = "Initialisation RVC echouee."
+                sg.popup_scrolled(
+                    "Echec du demarrage RVC",
+                    error_text,
+                    title="Erreur RVC",
+                    size=(120, 30),
+                )
+                return
+            preferred_samplerate = (
                 self.rvc.tgt_sr
                 if self.gui_config.sr_type == "sr_model"
                 else self.get_device_samplerate()
+            )
+            self.gui_config.samplerate = self.resolve_stream_samplerate(
+                preferred_samplerate
             )
             self.gui_config.channels = self.get_device_channels()
             self.zc = self.gui_config.samplerate // 100
@@ -819,22 +1050,40 @@ if __name__ == "__main__":
             global flag_vc
             if not flag_vc:
                 flag_vc = True
-                if (
-                    "WASAPI" in self.gui_config.sg_hostapi
-                    and self.gui_config.sg_wasapi_exclusive
-                ):
-                    extra_settings = sd.WasapiSettings(exclusive=True)
-                else:
-                    extra_settings = None
-                self.stream = sd.Stream(
-                    callback=self.audio_callback,
-                    blocksize=self.block_frame,
-                    samplerate=self.gui_config.samplerate,
-                    channels=self.gui_config.channels,
-                    dtype="float32",
-                    extra_settings=extra_settings,
-                )
-                self.stream.start()
+                try:
+                    if (
+                        "WASAPI" in self.gui_config.sg_hostapi
+                        and self.gui_config.sg_wasapi_exclusive
+                    ):
+                        extra_settings = sd.WasapiSettings(exclusive=True)
+                    else:
+                        extra_settings = None
+                    self.stream = sd.Stream(
+                        callback=self.audio_callback,
+                        blocksize=self.block_frame,
+                        samplerate=self.gui_config.samplerate,
+                        channels=self.gui_config.channels,
+                        dtype="float32",
+                        extra_settings=extra_settings,
+                    )
+                    self.stream.start()
+                    self.refresh_action_buttons()
+                except Exception:
+                    flag_vc = False
+                    if self.stream is not None:
+                        try:
+                            self.stream.abort()
+                            self.stream.close()
+                        except Exception:
+                            pass
+                        self.stream = None
+                    sg.popup_scrolled(
+                        "Echec du demarrage du flux audio",
+                        traceback.format_exc(),
+                        title="Erreur audio",
+                        size=(120, 30),
+                    )
+                    self.refresh_action_buttons()
 
         def stop_stream(self):
             global flag_vc
@@ -844,6 +1093,7 @@ if __name__ == "__main__":
                     self.stream.abort()
                     self.stream.close()
                     self.stream = None
+                self.refresh_action_buttons()
 
         def audio_callback(
             self, indata: np.ndarray, outdata: np.ndarray, frames, times, status
@@ -868,6 +1118,20 @@ if __name__ == "__main__":
                     if db_threhold[i]:
                         indata[i * self.zc : (i + 1) * self.zc] = 0
                 indata = indata[self.zc // 2 :]
+            if self.function == "im":
+                direct_out = (
+                    torch.from_numpy(indata)
+                    .to(self.config.device, dtype=torch.float32)
+                    .repeat(self.gui_config.channels, 1)
+                    .t()
+                    .cpu()
+                    .numpy()
+                )
+                outdata[:] = direct_out
+                total_time = time.perf_counter() - start_time
+                if flag_vc:
+                    self.window["infer_time"].update(int(total_time * 1000))
+                return
             self.input_wav[: -self.block_frame] = self.input_wav[
                 self.block_frame :
             ].clone()
@@ -1008,7 +1272,7 @@ if __name__ == "__main__":
             printt("Infer time: %.2f", total_time)
 
         def update_devices(self, hostapi_name=None):
-            """获取设备列表"""
+            """??????"""
             global flag_vc
             flag_vc = False
             sd._terminate()
@@ -1020,27 +1284,31 @@ if __name__ == "__main__":
                     devices[device_idx]["hostapi_name"] = hostapi["name"]
             self.hostapis = [hostapi["name"] for hostapi in hostapis]
             if hostapi_name not in self.hostapis:
-                hostapi_name = self.hostapis[0]
-            self.input_devices = [
-                d["name"]
-                for d in devices
-                if d["max_input_channels"] > 0 and d["hostapi_name"] == hostapi_name
-            ]
-            self.output_devices = [
-                d["name"]
-                for d in devices
-                if d["max_output_channels"] > 0 and d["hostapi_name"] == hostapi_name
-            ]
-            self.input_devices_indices = [
-                d["index"] if "index" in d else d["name"]
-                for d in devices
-                if d["max_input_channels"] > 0 and d["hostapi_name"] == hostapi_name
-            ]
-            self.output_devices_indices = [
-                d["index"] if "index" in d else d["name"]
-                for d in devices
-                if d["max_output_channels"] > 0 and d["hostapi_name"] == hostapi_name
-            ]
+                self.input_devices = []
+                self.output_devices = []
+                self.input_devices_indices = []
+                self.output_devices_indices = []
+                return
+            input_pairs = sorted(
+                [
+                    (d["name"], d["index"] if "index" in d else d["name"])
+                    for d in devices
+                    if d["max_input_channels"] > 0 and d["hostapi_name"] == hostapi_name
+                ],
+                key=lambda item: item[0].lower(),
+            )
+            output_pairs = sorted(
+                [
+                    (d["name"], d["index"] if "index" in d else d["name"])
+                    for d in devices
+                    if d["max_output_channels"] > 0 and d["hostapi_name"] == hostapi_name
+                ],
+                key=lambda item: item[0].lower(),
+            )
+            self.input_devices = [name for name, _ in input_pairs]
+            self.output_devices = [name for name, _ in output_pairs]
+            self.input_devices_indices = [index for _, index in input_pairs]
+            self.output_devices_indices = [index for _, index in output_pairs]
 
         def set_devices(self, input_device, output_device):
             """设置输出设备"""
@@ -1056,6 +1324,56 @@ if __name__ == "__main__":
         def get_device_samplerate(self):
             return int(
                 sd.query_devices(device=sd.default.device[0])["default_samplerate"]
+            )
+
+        def get_output_device_samplerate(self):
+            return int(
+                sd.query_devices(device=sd.default.device[1])["default_samplerate"]
+            )
+
+        def supports_stream_samplerate(self, samplerate):
+            try:
+                sd.check_input_settings(
+                    device=sd.default.device[0],
+                    samplerate=samplerate,
+                    channels=self.get_device_channels(),
+                    dtype="float32",
+                )
+                sd.check_output_settings(
+                    device=sd.default.device[1],
+                    samplerate=samplerate,
+                    channels=self.get_device_channels(),
+                    dtype="float32",
+                )
+                return True
+            except Exception:
+                return False
+
+        def resolve_stream_samplerate(self, preferred_samplerate):
+            candidates = []
+            for rate in [
+                int(preferred_samplerate),
+                self.get_device_samplerate(),
+                self.get_output_device_samplerate(),
+                48000,
+                44100,
+                40000,
+                32000,
+                16000,
+            ]:
+                if rate not in candidates:
+                    candidates.append(rate)
+            for rate in candidates:
+                if self.supports_stream_samplerate(rate):
+                    if rate != int(preferred_samplerate):
+                        printt(
+                            "Samplerate %s Hz unsupported by selected devices, falling back to %s Hz",
+                            str(int(preferred_samplerate)),
+                            str(rate),
+                        )
+                    return rate
+            raise RuntimeError(
+                "Aucune frequence compatible trouvee pour le couple entree/sortie selectionne."
             )
 
         def get_device_channels(self):

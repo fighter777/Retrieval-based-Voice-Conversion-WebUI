@@ -54,6 +54,8 @@ class RVC:
         """
         初始化
         """
+        self.init_ok = False
+        self.init_error = ""
         try:
             if config.dml == True:
 
@@ -96,10 +98,20 @@ class RVC:
             self.resample_kernel = {}
 
             if last_rvc is None:
-                models, _, _ = fairseq.checkpoint_utils.load_model_ensemble_and_task(
-                    ["assets/hubert/hubert_base.pt"],
-                    suffix="",
-                )
+                original_torch_load = torch.load
+
+                def compat_torch_load(*args, **kwargs):
+                    kwargs.setdefault("weights_only", False)
+                    return original_torch_load(*args, **kwargs)
+
+                torch.load = compat_torch_load
+                try:
+                    models, _, _ = fairseq.checkpoint_utils.load_model_ensemble_and_task(
+                        ["assets/hubert/hubert_base.pt"],
+                        suffix="",
+                    )
+                finally:
+                    torch.load = original_torch_load
                 hubert_model = models[0]
                 hubert_model = hubert_model.to(self.device)
                 if self.is_half:
@@ -186,8 +198,11 @@ class RVC:
             if last_rvc is not None and hasattr(last_rvc, "model_fcpe"):
                 self.device_fcpe = last_rvc.device_fcpe
                 self.model_fcpe = last_rvc.model_fcpe
-        except:
-            printt(traceback.format_exc())
+        except Exception:
+            self.init_error = traceback.format_exc()
+            printt(self.init_error)
+        else:
+            self.init_ok = True
 
     def change_key(self, new_key):
         self.f0_up_key = new_key

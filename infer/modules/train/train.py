@@ -103,8 +103,11 @@ def main():
         n_gpus = 1
     os.environ["MASTER_ADDR"] = "localhost"
     os.environ["MASTER_PORT"] = str(randint(20000, 55555))
-    children = []
     logger = utils.get_logger(hps.model_dir)
+    if n_gpus == 1:
+        run(0, n_gpus, hps, logger)
+        return
+    children = []
     for i in range(n_gpus):
         subproc = mp.Process(
             target=run,
@@ -119,6 +122,7 @@ def main():
 
 def run(rank, n_gpus, hps, logger: logging.Logger):
     global global_step
+    is_distributed = n_gpus > 1
     if rank == 0:
         # logger = utils.get_logger(hps.model_dir)
         logger.info(hps)
@@ -126,9 +130,10 @@ def run(rank, n_gpus, hps, logger: logging.Logger):
         writer = SummaryWriter(log_dir=hps.model_dir)
         writer_eval = SummaryWriter(log_dir=os.path.join(hps.model_dir, "eval"))
 
-    dist.init_process_group(
-        backend="gloo", init_method="env://", world_size=n_gpus, rank=rank
-    )
+    if is_distributed:
+        dist.init_process_group(
+            backend="gloo", init_method="env://", world_size=n_gpus, rank=rank
+        )
     torch.manual_seed(hps.train.seed)
     if torch.cuda.is_available():
         torch.cuda.set_device(rank)
@@ -196,7 +201,9 @@ def run(rank, n_gpus, hps, logger: logging.Logger):
     )
     # net_g = DDP(net_g, device_ids=[rank], find_unused_parameters=True)
     # net_d = DDP(net_d, device_ids=[rank], find_unused_parameters=True)
-    if hasattr(torch, "xpu") and torch.xpu.is_available():
+    if not is_distributed:
+        pass
+    elif hasattr(torch, "xpu") and torch.xpu.is_available():
         pass
     elif torch.cuda.is_available():
         net_g = DDP(net_g, device_ids=[rank])

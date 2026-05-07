@@ -3,6 +3,7 @@ __pycache__
 /TEMP
 *.pyd
 .venv
+/.venvs
 /opt
 tools/aria2c/
 tools/flag.txt
@@ -26,3 +27,7 @@ rmvpe.pt
 /assets/weights/*
 ffmpeg.*
 ffprobe.*
+/datasets/
+/configs/presets_local/
+/wsl-rvc.out.log
+/wsl-rvc.err.log
