@@ -49,6 +49,8 @@ os.environ["TEMP"] = tmp
 warnings.filterwarnings("ignore")
 torch.manual_seed(114514)
 
+LANGUAGE_CONFIG_PATH = os.path.join(now_dir, "configs", "inuse", "webui_language.json")
+
 
 config = Config()
 vc = VC(config)
@@ -62,7 +64,36 @@ if config.dml == True:
         return res
 
     fairseq.modules.grad_multiply.GradMultiply.forward = forward_dml
-i18n = I18nAuto()
+
+
+def get_available_languages():
+    locale_dir = os.path.join(now_dir, "i18n", "locale")
+    return sorted(
+        os.path.splitext(filename)[0]
+        for filename in os.listdir(locale_dir)
+        if filename.endswith(".json")
+    )
+
+
+def load_saved_language():
+    env_language = os.getenv("RVC_WEBUI_LANG")
+    if env_language:
+        return env_language
+    if os.path.exists(LANGUAGE_CONFIG_PATH):
+        try:
+            with open(LANGUAGE_CONFIG_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                language = data.get("language")
+                if isinstance(language, str) and language.strip():
+                    return language.strip()
+        except Exception:
+            logger.warning("Failed to read saved WebUI language", exc_info=True)
+    return None
+
+
+AVAILABLE_LANGUAGES = get_available_languages()
+i18n = I18nAuto(load_saved_language())
 logger.info(i18n)
 # 判断是否有能用来训练和加速推理的N卡
 ngpu = torch.cuda.device_count()
@@ -118,6 +149,16 @@ else:
     gpu_info = i18n("很遗憾您这没有能用的显卡来支持您训练")
     default_batch_size = 1
 gpus = "-".join([i[0] for i in gpu_infos])
+
+
+def save_webui_language(language):
+    if language not in AVAILABLE_LANGUAGES:
+        return i18n("Invalid language selection.")
+    os.makedirs(os.path.dirname(LANGUAGE_CONFIG_PATH), exist_ok=True)
+    with open(LANGUAGE_CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump({"language": language}, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    return i18n("Language saved. Restart the WebUI to apply the change.")
 
 
 class ToolButton(gr.Button, gr.components.FormComponent):
@@ -808,6 +849,28 @@ def change_f0_method(f0method8):
 
 with gr.Blocks(title="RVC WebUI") as app:
     gr.Markdown("## RVC WebUI")
+    with gr.Row():
+        language_selector = gr.Dropdown(
+            label=i18n("Interface language"),
+            choices=AVAILABLE_LANGUAGES,
+            value=i18n.language,
+            interactive=True,
+            scale=3,
+        )
+        language_save_button = gr.Button(
+            i18n("Save language"), variant="secondary", scale=1
+        )
+    language_status = gr.Textbox(
+        label=i18n("Select interface language (applies on next launch)"),
+        value="",
+        interactive=False,
+    )
+    language_save_button.click(
+        save_webui_language,
+        [language_selector],
+        [language_status],
+        api_name="save_webui_language",
+    )
     gr.Markdown(
         value=i18n(
             "本软件以MIT协议开源, 作者不对软件具备任何控制力, 使用软件者、传播软件导出的声音者自负全责. <br>如不认可该条款, 则不能使用或引用软件包内任何代码和文件. 详见根目录<b>LICENSE</b>."
